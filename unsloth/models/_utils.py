@@ -29,6 +29,7 @@ __all__ = [
     "platform_system",
     "patch_tokenizer",
     "patch_harmony_tool_call_eos",
+    "patch_tokenizer_eos",
     "patch_harmony_tool_call_eos_vllm",
     "get_statistics",
     "Unsloth_Offloaded_Gradient_Checkpointer",
@@ -10209,6 +10210,19 @@ def patch_harmony_tool_call_eos(model, tokenizer):
     return model
 
 
+def patch_tokenizer_eos(model, tokenizer):
+    """Qwen3.5 0.8B to 9B ship no generation_config.json, so generate() misses <|im_end|>. Trainer adds it the same way."""
+    generation_config = getattr(model, "generation_config", None)
+    eos_id = getattr(getattr(tokenizer, "tokenizer", tokenizer), "eos_token_id", None)
+    current = getattr(generation_config, "eos_token_id", None)
+    if not isinstance(eos_id, int) or current is None:
+        return model
+    eos_ids = list(current) if isinstance(current, (list, tuple)) else [current]
+    if eos_id not in eos_ids:
+        generation_config.eos_token_id = [eos_id] + eos_ids
+    return model
+
+
 # vLLM re-applies this config per request; its internals move, so look up defensively and never raise.
 _VLLM_GENERATION_CONFIG_FIELD_PATHS = (
     ("llm_engine", "input_processor"),
@@ -10495,6 +10509,7 @@ def patch_tokenizer(model, tokenizer):
         model.config.update({"unsloth_version": __version__})
         # FastLlamaModel / FastBaseModel called directly never reach loader.py's marks.
         _mark_unsloth_model(model)
+    model = patch_tokenizer_eos(model, tokenizer)
     model = patch_harmony_tool_call_eos(model, tokenizer)
     model = patch_harmony_tool_call_eos_vllm(model, tokenizer)
     return model, tokenizer
